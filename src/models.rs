@@ -75,8 +75,70 @@ pub struct TransactionRow {
     pub updated_at: DateTime<Utc>,
 }
 
+// --- API v2 wire types (response shape only; DB stays `TransactionRow`) ---
+
+/// Single-transaction envelope: stable top-level `data` key for forward-compatible pagination and errors.
+#[derive(Debug, Serialize)]
+pub struct TransactionOneBodyV2 {
+    pub data: TransactionResourceV2,
+}
+
+/// List payload uses the same envelope style as the single resource for a uniform client parser.
+#[derive(Debug, Serialize)]
+pub struct TransactionListBodyV2 {
+    pub data: Vec<TransactionResourceV2>,
+}
+
+/// Groups `kind` + `status` so clients model state machines on one object instead of two loose fields.
+#[derive(Debug, Serialize)]
+pub struct TransactionLifecycleV2 {
+    #[serde(rename = "type")]
+    pub operation: TransactionKind,
+    pub workflow_state: TransactionStatus,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TransactionAuditV2 {
+    pub opened_at: DateTime<Utc>,
+    pub last_modified_at: DateTime<Utc>,
+}
+
+/// Resource-oriented naming (`transaction_id`, `client_reference`) and nested sections reduce
+/// ambiguous flat keys and mirror how domain events are usually structured.
+#[derive(Debug, Serialize)]
+pub struct TransactionResourceV2 {
+    pub transaction_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_reference: Option<String>,
+    pub lifecycle: TransactionLifecycleV2,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub narrative: Option<String>,
+    pub extensions: serde_json::Value,
+    pub audit: TransactionAuditV2,
+}
+
+impl From<TransactionRow> for TransactionResourceV2 {
+    fn from(row: TransactionRow) -> Self {
+        Self {
+            transaction_id: row.id,
+            client_reference: row.idempotency_key,
+            lifecycle: TransactionLifecycleV2 {
+                operation: row.kind,
+                workflow_state: row.status,
+            },
+            narrative: row.description,
+            extensions: row.metadata.0,
+            audit: TransactionAuditV2 {
+                opened_at: row.created_at,
+                last_modified_at: row.updated_at,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CreateTransaction {
+    #[serde(alias = "client_reference")]
     pub idempotency_key: Option<String>,
     #[serde(default)]
     pub kind: Option<TransactionKind>,
@@ -89,6 +151,7 @@ pub struct CreateTransaction {
 
 #[derive(Debug, Default, Deserialize)]
 pub struct PatchTransaction {
+    #[serde(alias = "client_reference")]
     pub idempotency_key: Option<String>,
     pub kind: Option<TransactionKind>,
     pub status: Option<TransactionStatus>,

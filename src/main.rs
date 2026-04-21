@@ -5,6 +5,7 @@ use tower_http::trace::TraceLayer;
 
 mod db;
 mod error;
+mod middleware;
 mod models;
 mod routes;
 mod state;
@@ -31,8 +32,11 @@ async fn main() {
 
     let app = Router::new()
         .route("/health", get(|| async { "ok" }))
-        .nest("/api/v1", routes::api_router())
+        .nest("/api", routes::api_nest_router())
         .with_state(state)
+        .layer(axum::middleware::from_fn(
+            crate::middleware::api_lifecycle_middleware,
+        ))
         .layer(TraceLayer::new_for_http());
 
     let listener = TcpListener::bind("0.0.0.0:3000").await.unwrap();
